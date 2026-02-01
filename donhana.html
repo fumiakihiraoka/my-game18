@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>どんどこ花火 - 完全版</title>
+    <style>
+        html, body { 
+            height: 100%; margin: 0; background: #00050a; overflow: hidden; 
+            color: white; font-family: sans-serif; user-select: none; touch-action: manipulation;
+        }
+        #sky { position: absolute; width: 100%; height: 100%; background: radial-gradient(circle at center bottom, #001a33 0%, #00050a 100%); z-index: 0; }
+        #mountains {
+            position: absolute; bottom: 120px; width: 100%; height: 80px; background: #000810;
+            clip-path: polygon(0% 100%, 15% 45%, 30% 75%, 50% 25%, 70% 65%, 85% 35%, 100% 100%); z-index: 2;
+        }
+        #sea { position: absolute; bottom: 0; width: 100%; height: 125px; background: linear-gradient(to bottom, #001224 0%, #00050a 100%); z-index: 1; }
+        .star { position: absolute; background: white; border-radius: 50%; opacity: 0.5; animation: twinkle var(--t) infinite; }
+        @keyframes twinkle { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+        
+        #ui { position: absolute; top: 10px; left: 15px; z-index: 100; pointer-events: none; }
+        #lane { position: absolute; bottom: 45px; width: 100%; height: 60px; background: rgba(255,255,255,0.1); border-top: 1px solid #666; z-index: 20; backdrop-filter: blur(5px); }
+        #target { position: absolute; left: 25%; top: 5px; width: 50px; height: 50px; border: 4px solid #00f2ff; border-radius: 50%; box-shadow: 0 0 20px #00f2ff; box-sizing: border-box; }
+        
+        .note { position: absolute; font-size: 38px; text-shadow: 0 0 15px #fff; z-index: 21; pointer-events: none; }
+        .particle { position: absolute; pointer-events: none; border-radius: 50%; mix-blend-mode: screen; z-index: 10; }
+        #message { position: absolute; top: 25%; width: 100%; font-size: 50px; font-weight: bold; text-align: center; pointer-events: none; text-shadow: 0 0 30px #fff; z-index: 100; }
+    </style>
+</head>
+<body id="gameBody">
+
+    <div id="sky"></div><div id="mountains"></div><div id="sea"></div>
+    <div id="ui">
+        <h2 id="st-title" style="margin:0; font-size: 18px; color:#ffeb3b;">どんどこ花火 - STAGE 1</h2>
+        <div style="font-size: 16px; margin-top:2px;">SCORE: <span id="score">0</span> / 残り: <span id="remain">20</span></div>
+    </div>
+    <div id="message"></div>
+    <div id="lane"><div id="target"></div></div>
+
+    <script>
+        let stage = 1; let score = 0; let fired = 0; let stageMax = 20; 
+        let isPlaying = true; let notes = []; let timer = null;
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        // 星空生成
+        for(let i=0; i<60; i++) {
+            const s = document.createElement('div'); s.className = 'star';
+            const sz = Math.random()*2; s.style.width = sz+'px'; s.style.height = sz+'px';
+            s.style.left = Math.random()*100+'%'; s.style.top = Math.random()*60+'%';
+            s.style.setProperty('--t', (2+Math.random()*3)+'s'); document.body.appendChild(s);
+        }
+
+        function createSound(freq, type, gain, duration, endFreq) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+            o.type = type; o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            if(endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, audioCtx.currentTime + duration);
+            g.gain.setValueAtTime(gain, audioCtx.currentTime);
+            g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            o.connect(g); g.connect(audioCtx.destination);
+            o.start(); o.stop(audioCtx.currentTime + duration);
+        }
+
+        function createP(x, y, vx, vy, color, size, life, isReflect = false) {
+            const p = document.createElement('div'); p.className = 'particle';
+            p.style.width = size + 'px'; p.style.height = size + 'px';
+            p.style.background = color; p.style.left = x + 'px'; p.style.top = y + 'px';
+            if(!isReflect) p.style.boxShadow = `0 0 ${size}px ${color}`;
+            else p.style.opacity = "0.3";
+            document.body.appendChild(p);
+            let t = 0;
+            const m = () => {
+                t++; vx *= 0.95; vy += (isReflect ? -0.02 : 0.06);
+                p.style.left = (parseFloat(p.style.left) + vx) + 'px';
+                p.style.top = (parseFloat(p.style.top) + vy) + 'px';
+                p.style.opacity = (isReflect ? 0.3 : 1) * (1 - t / life);
+                if (t < life) requestAnimationFrame(m); else p.remove();
+            };
+            requestAnimationFrame(m);
+        }
+
+        function boomNormal(isP) {
+            createSound(150, 'triangle', 0.8, 0.8, 10);
+            const rx = window.innerWidth * (0.2 + Math.random()*0.6);
+            const ry = window.innerHeight * (0.15 + Math.random()*0.25);
+            const col = `hsl(${Math.random()*360}, 100%, 75%)`;
+            for (let i = 0; i < (isP?30:15); i++) {
+                const a = (Math.PI*2/20)*i, v = (isP?12:8)*(0.4+Math.random());
+                createP(rx, ry, Math.cos(a)*v, Math.sin(a)*v, col, 10, 60);
+                createP(rx, window.innerHeight - (ry*0.3), Math.cos(a)*v*0.5, Math.sin(a)*v*0.1, col, 4, 30, true);
+            }
+        }
+
+        function whistleFirework() {
+            createSound(400, 'sine', 0.2, 0.7, 1200);
+            const rx = window.innerWidth * (0.2 + Math.random()*0.6);
+            const startY = window.innerHeight - 130;
+            const endY = window.innerHeight * 0.2;
+            for(let i=0; i<8; i++) {
+                setTimeout(() => {
+                    createP(rx, startY - (startY-endY)*(i/8), 0, 0, "#fff", 5, 15);
+                    if(i === 7) {
+                        createSound(200, 'triangle', 0.5, 0.4, 10);
+                        for(let j=0; j<12; j++) {
+                            const a = (Math.PI*2/12)*j;
+                            createP(rx, endY, Math.cos(a)*5, Math.sin(a)*5, "#00f2ff", 8, 40);
+                        }
+                    }
+                }, i * 80);
+            }
+        }
+
+        function crackleFirework() {
+            createSound(120, 'square', 0.3, 0.2);
+            const rx = window.innerWidth * (0.2 + Math.random()*0.6);
+            const ry = window.innerHeight * (0.2 + Math.random()*0.2);
+            for(let i=0; i<20; i++) {
+                setTimeout(() => {
+                    createSound(1800 + Math.random()*1500, 'sawtooth', 0.08, 0.04);
+                    const a = Math.random()*Math.PI*2, v = Math.random()*8;
+                    createP(rx + Math.cos(a)*v*2, ry + Math.sin(a)*v*2, Math.cos(a)*v, Math.sin(a)*v, "#ffcc00", 6, 25);
+                }, i * 25);
+            }
+        }
+
+        function nextNote() {
+            if (!isPlaying || fired >= stageMax) return;
+            const n = document.createElement('div');
+            n.className = 'note'; n.innerText = '♪';
+            n.style.right = '-60px'; n.style.top = '5px';
+            document.getElementById('lane').appendChild(n);
+            notes.push({ el: n, pos: -60 });
+            fired++;
+            document.getElementById('remain').innerText = stageMax - fired + notes.length;
+            let baseGap = 1300 - (stage * 150);
+            timer = setTimeout(nextNote, Math.max(250, (Math.random()>0.8 && stage>1 ? 250 : baseGap)));
+        }
+
+        function update() {
+            if (isPlaying) {
+                const tx = window.innerWidth * 0.75;
+                for (let i = notes.length - 1; i >= 0; i--) {
+                    let n = notes[i];
+                    n.pos += (4.5 + stage * 0.8);
+                    n.el.style.right = n.pos + 'px';
+                    if (n.pos > window.innerWidth) { n.el.remove(); notes.splice(i, 1); checkStage(); }
+                }
+            }
+            requestAnimationFrame(update);
+        }
+
+        function handleInput(e) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            if (!isPlaying) return;
+            const tx = window.innerWidth * 0.75;
+            let hit = false;
+            for (let i = 0; i < notes.length; i++) {
+                let n = notes[i];
+                if (Math.abs(n.pos - tx) < 80) {
+                    let isP = Math.abs(n.pos - tx) < 30;
+                    score += isP ? 2 : 1;
+                    showFeedback(isP ? "PERFECT!" : "GOOD", isP ? "#ffeb3b" : "#fff");
+                    const dice = Math.random();
+                    if(dice < 0.2) whistleFirework(); else if(dice < 0.4) crackleFirework(); else boomNormal(isP);
+                    n.el.remove(); notes.splice(i, 1);
+                    document.getElementById('score').innerText = score;
+                    hit = true; break;
+                }
+            }
+            checkStage();
+        }
+
+        function showFeedback(t, c) {
+            const m = document.getElementById('message');
+            m.innerText = t; m.style.color = c;
+            setTimeout(() => { if(m.innerText === t) m.innerText = ""; }, 300);
+        }
+
+        function checkStage() {
+            if (fired >= stageMax && notes.length === 0 && isPlaying) {
+                isPlaying = false; clearTimeout(timer);
+                setTimeout(() => {
+                    if (stage < 5) {
+                        alert("STAGE " + stage + " CLEAR!");
+                        stage++; fired = 0; notes = [];
+                        document.getElementById('st-title').innerText = "どんどこ花火 - STAGE " + stage;
+                        isPlaying = true; nextNote();
+                    } else {
+                        document.getElementById('message').innerText = "🎇大団円🎇";
+                        setInterval(() => { const d = Math.random(); if(d<0.3) whistleFirework(); else if(d<0.6) crackleFirework(); else boomNormal(true); }, 500);
+                    }
+                }, 100);
+            }
+        }
+
+        const body = document.getElementById('gameBody');
+        body.addEventListener('touchstart', (e) => { e.preventDefault(); handleInput(e); }, {passive: false});
+        body.addEventListener('mousedown', (e) => { handleInput(e); });
+        
+        nextNote(); update();
+    </script>
+</body>
+</html>
